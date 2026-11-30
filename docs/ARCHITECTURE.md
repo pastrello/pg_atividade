@@ -11,3 +11,7 @@
 ## 0.2.0
 
 Módulo metrics.rs e consultas versionadas: baseline monotônico por perfil e grupo; coleta adicional no mínimo a cada cinco segundos, limite de 128 PIDs ativos no PG18; dados opcionais, ausência de valores durante baseline/reset; a coleta de atividade permanece independente de falha de SQL de métrica. Não usa SSH.
+
+## 0.2.1
+
+Cache de índices visíveis por Arc de snapshot, filtro, flags e ordenação; inclui Arc das métricas apenas na ordenação I/O. Filtragem e ordenação recalculadas se uma dependência mudar. O cache conserva uma amostra até substituição; limpeza na desconexão. Activity SQL preparado uma vez por conexão; sem alteração de intervalo ou privilégios. Geração determinística de ícone e recursos Win32 em build.rs.

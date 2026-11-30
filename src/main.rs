@@ -16,12 +16,54 @@ impl Drop for Worker { fn drop(&mut self) { self.task.abort(); } }
 struct Editor { p: Profile, original: Option<Profile>, password: Zeroizing<String>, allow_plain: bool }
 struct Confirm { profile: Uuid, session: Session, action: Action, typed: String, instance: String, allow_plain: bool }
 struct SaveQuery { path: String, query: String, error: String }
+#[derive(Default)]
+struct RowCache {
+    snapshot: Option<Arc<Snapshot>>,
+    metrics: Option<Arc<metrics::Metrics>>,
+    filter: String,
+    flags: (bool,bool,bool),
+    sort: usize,
+    descending: bool,
+    indices: Arc<Vec<usize>>,
+}
+impl RowCache {
+    fn visible(&mut self,snap:&Arc<Snapshot>,metrics:Option<&Arc<metrics::Metrics>>,filter:&str,flags:(bool,bool,bool),sort:usize,descending:bool)->Arc<Vec<usize>>{
+        // Only PID I/O ordering depends on the separately sampled metrics.
+        let metrics=if matches!(sort,11|12){metrics}else{None};
+        let same_metrics=match (&self.metrics,metrics){(Some(a),Some(b))=>Arc::ptr_eq(a,b),(None,None)=>true,_=>false};
+        if self.snapshot.as_ref().is_some_and(|v|Arc::ptr_eq(v,snap))
+            &&same_metrics&&self.filter==filter&&self.flags==flags&&self.sort==sort&&self.descending==descending {
+            return self.indices.clone();
+        }
+        let normalized=filter.trim().to_lowercase();
+        let mut rows:Vec<usize>=snap.sessions.iter().enumerate()
+            .filter(|(_,s)|(!flags.0||s.state=="active")&&(!flags.1||s.wait_type=="Lock")&&(!flags.2||s.is_slow_query())&&s.matches_normalized(&normalized))
+            .map(|(i,_)|i).collect();
+        // Cache sort keys once per row for PG18 I/O columns.
+        let rates:Vec<f64>=if matches!(sort,11|12){
+            snap.sessions.iter().map(|s|metrics.and_then(|m|m.pid_rate(s.pid,&s.started)).map(|r|r[sort-11]).unwrap_or(-1.0)).collect()
+        }else{Vec::new()};
+        rows.sort_unstable_by(|&ai,&bi|{
+            let a=&snap.sessions[ai];let b=&snap.sessions[bi];
+            let ord=match sort{
+                0=>a.pid.cmp(&b.pid),1=>a.db.cmp(&b.db),2=>a.user.cmp(&b.user),3=>a.app.cmp(&b.app),4=>a.ip.cmp(&b.ip),
+                5=>a.state.cmp(&b.state),6=>a.wait.cmp(&b.wait),
+                7=>a.query_age.unwrap_or(-1.0).total_cmp(&b.query_age.unwrap_or(-1.0)),
+                8=>a.xact_age.unwrap_or(-1.0).total_cmp(&b.xact_age.unwrap_or(-1.0)),
+                9=>a.blockers.len().cmp(&b.blockers.len()),11|12=>rates[ai].total_cmp(&rates[bi]),_=>a.query.cmp(&b.query)
+            };
+            (if descending{ord.reverse()}else{ord}).then(a.pid.cmp(&b.pid)).then(ai.cmp(&bi))
+        });
+        self.snapshot=Some(snap.clone());self.metrics=metrics.cloned();self.filter=filter.into();self.flags=flags;
+        self.sort=sort;self.descending=descending;self.indices=Arc::new(rows);self.indices.clone()
+    }
+}
 struct App {
     runtime: Runtime, profiles: Vec<Profile>, workers: HashMap<Uuid, Worker>, selected: Option<Uuid>,
     editor: Option<Editor>, password: Zeroizing<String>, filter: String, only_active: bool, locks_only: bool, slow_only: bool,
     selected_session: Option<(i32,String)>, frozen: Option<State>, sort: usize, descending: bool, dark: bool,
     admin: bool, confirm: Option<Confirm>, action_busy: bool, action_result: Arc<Mutex<Option<Result<String,String>>>>,
-    message: String, storage_ok: bool, plain_confirm: bool, save_query: Option<SaveQuery>,
+    message: String, storage_ok: bool, plain_confirm: bool, save_query: Option<SaveQuery>, row_cache: RowCache,
 }
 fn color(s: &Session, dark:bool) -> Color32 { match s.status() {
     "LOCK" => Color32::from_rgb(234,85,85), "IDLE IN TX"=>Color32::from_rgb(186,122,225),
@@ -65,7 +107,7 @@ impl App {
         ctx.set_visuals(theme(true));
         let (profiles,storage_ok,message)=match model::load_profiles(){Ok(p)=>(p,true,String::new()),Err(e)=>(vec![],false,e)};
         let selected=profiles.first().map(|p|p.id);
-        Self {runtime,profiles,workers:HashMap::new(),selected,editor:None,password:Zeroizing::new(String::new()),filter:String::new(),only_active:false,locks_only:false,slow_only:false,selected_session:None,frozen:None,sort:7,descending:true,dark:true,admin:false,confirm:None,action_busy:false,action_result:Arc::new(Mutex::new(None)),message,storage_ok,plain_confirm:false,save_query:None}
+        Self {runtime,profiles,workers:HashMap::new(),selected,editor:None,password:Zeroizing::new(String::new()),filter:String::new(),only_active:false,locks_only:false,slow_only:false,selected_session:None,frozen:None,sort:7,descending:true,dark:true,admin:false,confirm:None,action_busy:false,action_result:Arc::new(Mutex::new(None)),message,storage_ok,plain_confirm:false,save_query:None,row_cache:RowCache::default()}
     }
     fn choose(&mut self,id:Uuid) { if self.selected!=Some(id) { self.selected=Some(id); self.password.zeroize(); self.selected_session=None; self.frozen=None; self.admin=false; self.confirm=None; self.plain_confirm=false; } }
     fn persist(&mut self, next: Vec<Profile>) -> bool {
@@ -84,7 +126,7 @@ impl App {
         self.workers.insert(p.id,Worker{task,state,secret,wake}); self.message.clear(); self.admin=false; self.frozen=None;
     }
     fn current(&self)->Option<State>{ self.selected.and_then(|id|self.workers.get(&id)).map(|w|w.state.lock().unwrap().clone()) }
-    fn disconnect(&mut self,id:Uuid){ self.workers.remove(&id); self.selected_session=None; self.frozen=None; self.admin=false; self.confirm=None; }
+    fn disconnect(&mut self,id:Uuid){ self.workers.remove(&id); self.row_cache=RowCache::default(); self.selected_session=None; self.frozen=None; self.admin=false; self.confirm=None; }
     fn profile_editor(&mut self,ctx:&egui::Context) {
         let Some(mut ed)=self.editor.take() else{return;};
         let mut open=true; let mut save=false; let mut cancel=false;
@@ -251,7 +293,7 @@ impl App {
         if let Some(m)=display.metrics.as_deref(){
             self.metrics_bar(ui,m);
         }else{ui.small("Métricas PostgreSQL: aguardando primeira coleta.");}
-        self.activity(ui,ctx,&snap,p,instance,display.metrics.as_deref());
+        self.activity(ui,ctx,&snap,p,instance,display.metrics.as_ref());
     }
     fn eligible(&self,s:&Session,instance:&str)->bool{
         self.admin&&self.frozen.is_none()&&!self.action_busy&&!instance.is_empty()&&s.kind=="client backend"&&!s.started.is_empty()&&!s.app.starts_with("PGActivity-RS ")
@@ -297,7 +339,7 @@ impl App {
             for e in &m.errors{ui.small(format!("Métrica indisponível: {e}"));}
         });
     }
-    fn activity(&mut self,ui:&mut egui::Ui,ctx:&egui::Context,snap:&Snapshot,p:&Profile,instance:&str,metrics:Option<&metrics::Metrics>){
+    fn activity(&mut self,ui:&mut egui::Ui,ctx:&egui::Context,snap:&Arc<Snapshot>,p:&Profile,instance:&str,metrics:Option<&Arc<metrics::Metrics>>){
         let sessions=&snap.sessions;
         let active=sessions.iter().filter(|s|s.state=="active").count();let locks=sessions.iter().filter(|s|s.wait_type=="Lock").count();let idle_tx=sessions.iter().filter(|s|s.state.starts_with("idle in transaction")).count();
         ui.horizontal_wrapped(|ui|{
@@ -314,12 +356,10 @@ impl App {
             }
             ui.small("Botão direito no PID ou SQL para ações.");
         });
-        let mut rows:Vec<&Session>=sessions.iter().filter(|s|s.matches(&self.filter)&&(!self.only_active||s.state=="active")&&(!self.locks_only||s.wait_type=="Lock")&&(!self.slow_only||s.is_slow_query())).collect();
         let show_pid=metrics.is_some_and(|m|m.version>=180000);
         if !show_pid&&self.sort>=11{self.sort=7;self.descending=true;}
-        let sort=self.sort;let descending=self.descending;
+        let rows=self.row_cache.visible(snap,metrics,&self.filter,(self.only_active,self.locks_only,self.slow_only),self.sort,self.descending);
         let rate=|s:&Session,i:usize|metrics.and_then(|m|m.pid_rate(s.pid,&s.started)).map(|r|r[i]);
-        rows.sort_by(|a,b|{let ord=match sort{0=>a.pid.cmp(&b.pid),1=>a.db.cmp(&b.db),2=>a.user.cmp(&b.user),3=>a.app.cmp(&b.app),4=>a.ip.cmp(&b.ip),5=>a.state.cmp(&b.state),6=>a.wait.cmp(&b.wait),7=>a.query_age.unwrap_or(-1.0).total_cmp(&b.query_age.unwrap_or(-1.0)),8=>a.xact_age.unwrap_or(-1.0).total_cmp(&b.xact_age.unwrap_or(-1.0)),9=>a.blockers.len().cmp(&b.blockers.len()),11=>rate(a,0).unwrap_or(-1.0).total_cmp(&rate(b,0).unwrap_or(-1.0)),12=>rate(a,1).unwrap_or(-1.0).total_cmp(&rate(b,1).unwrap_or(-1.0)),_=>a.query.cmp(&b.query)}; (if descending{ord.reverse()}else{ord}).then(a.pid.cmp(&b.pid))});
         ui.small(format!("{} linhas visíveis",rows.len()));
         let mut headings=vec!["PID","Banco","Usuário","Aplicação","IP","Estado","Wait event","Consulta (s)","Transação","Bloqueadores","SQL"];
         let mut widths=vec![62.,95.,85.,100.,100.,95.,130.,82.,82.,92.,300.];
@@ -331,11 +371,11 @@ impl App {
             for w in widths {table=table.column(Column::initial(w).at_least(45.0).clip(true));}
             table.header(25.0,|mut header|{for (i,h) in headings.iter().enumerate(){header.col(|ui|{let label=if self.sort==i{format!("{} {}",h,if self.descending{"▼"}else{"▲"})}else{h.to_string()};if ui.button(label).clicked(){if self.sort==i{self.descending=!self.descending;}else{self.sort=i;self.descending=matches!(i,7|8|9|11|12);}}});}})
             .body(|body|{body.rows(23.0,rows.len(),|mut row|{
-                let s=rows[row.index()];
+                let s=&sessions[rows[row.index()]];
                 let shade=duration_color(s,self.dark);
                 row.col(|ui|{
                     ui.push_id((s.pid,&s.started,&s.query_started,&s.state),|ui|{
-                    let response=ui.selectable_label(self.selected_session.as_ref().is_some_and(|k|*k==s.key()),highlighted(s.pid.to_string(),shade));
+                    let response=ui.selectable_label(self.selected_session.as_ref().is_some_and(|k|k.0==s.pid&&k.1==s.started),highlighted(s.pid.to_string(),shade));
                     if response.clicked(){picked=Some(s.key());}
                     response.context_menu(|ui|{self.query_menu(ui,ctx,s,p,instance);});
                     });
@@ -361,7 +401,7 @@ impl App {
         if let Some(k)=picked{self.selected_session=Some(k);}
         if let Some(key)=self.selected_session.clone(){
             ui.separator();
-            if let Some(s)=sessions.iter().find(|s|s.key()==key){
+            if let Some(s)=sessions.iter().find(|s|s.pid==key.0&&s.started==key.1){
                 ui.horizontal_wrapped(|ui|{
                     ui.strong(format!("PID {} · {} · {}",s.pid,s.user,s.db));ui.label(format!("Estado: {} | desde {}",s.state,age(s.state_age)));
                     if ui.add_enabled(!s.query.is_empty(),egui::Button::new("Copiar SQL")).clicked(){self.copy_query(ctx,s);}
@@ -385,11 +425,45 @@ impl eframe::App for App {
         self.sidebar(ctx);
         egui::CentralPanel::default().show(ctx,|ui|{if let Some(p)=self.selected.and_then(|id|self.profiles.iter().find(|p|p.id==id).cloned()){self.monitor(ui,ctx,&p);}else{ui.heading("Monitoramento PostgreSQL");ui.label("Crie um perfil para iniciar. Nenhum agente ou extensão é necessário.");}});
         self.profile_editor(ctx);self.confirm_window(ctx);self.save_window(ctx);
-        if !self.workers.is_empty(){ctx.request_repaint_after(Duration::from_millis(500));}
+        if !self.workers.is_empty(){ctx.request_repaint_after(Duration::from_secs(1));}
     }
 }
 fn main()->eframe::Result<()> {
     let runtime=tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("Tokio runtime");
-    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1400.0,850.0]).with_min_inner_size([850.0,550.0]),..Default::default()};
+    let icon=egui::IconData{rgba:include_bytes!(concat!(env!("OUT_DIR"),"/pgactivity.rgba")).to_vec(),width:64,height:64};
+    let options=eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_icon(icon).with_inner_size([1400.0,850.0]).with_min_inner_size([850.0,550.0]),..Default::default()};
     eframe::run_native("PGActivity-RS",options,Box::new(move |cc|Ok(Box::new(App::new(runtime,&cc.egui_ctx)))))
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    fn snapshot()->Arc<Snapshot>{
+        Arc::new(Snapshot{sessions:vec![
+            Session{pid:2,state:"idle".into(),kind:"client backend".into(),query:"SELECT x".into(),..Default::default()},
+            Session{pid:3,state:"active".into(),kind:"client backend".into(),query:"SELECT y".into(),query_age:Some(3.0),..Default::default()},
+            Session{pid:1,state:"active".into(),kind:"client backend".into(),query:"SELECT z".into(),query_age:Some(12.0),..Default::default()},
+        ],truncated:false})
+    }
+    #[test] fn view_cache_reuses_only_matching_inputs(){
+        let mut c=RowCache::default();let snap=snapshot();
+        let a=c.visible(&snap,None,"",(false,false,false),7,true);
+        assert_eq!(&*a,&[2,1,0]);
+        let b=c.visible(&snap,None,"",(false,false,false),7,true);
+        assert!(Arc::ptr_eq(&a,&b));
+        let filtered=c.visible(&snap,None,"SELECT Y",(false,false,true),7,true);
+        assert_eq!(&*filtered,&[1]);
+        let newer=snapshot();
+        let fresh=c.visible(&newer,None,"SELECT Y",(false,false,true),7,true);
+        assert!(!Arc::ptr_eq(&filtered,&fresh));
+        let sorted=c.visible(&newer,None,"",(false,false,false),0,false);
+        assert_eq!(&*sorted,&[2,0,1]);
+    }
+    #[test] fn view_cache_reacts_to_pid_metric_changes(){
+        let mut c=RowCache::default();let snap=snapshot();
+        let a=Arc::new(metrics::Metrics::default());let b=Arc::new(metrics::Metrics::default());
+        let x=c.visible(&snap,Some(&a),"",(false,false,false),11,true);
+        let y=c.visible(&snap,Some(&b),"",(false,false,false),11,true);
+        assert!(!Arc::ptr_eq(&x,&y));
+    }
 }

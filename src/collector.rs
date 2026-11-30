@@ -63,8 +63,8 @@ fn session(r: Row) -> Result<Session, tokio_postgres::Error> {
         state:r.try_get("state")?, wait_type:r.try_get("wait_type")?, wait:r.try_get("wait_event")?, kind:r.try_get("backend_type")?,
         started:r.try_get("started")?, query_started:r.try_get("query_started")?, query_age:r.try_get("query_age")?, xact_age:r.try_get("xact_age")?, state_age:r.try_get("state_age")?, query:r.try_get("query")?, blockers:r.try_get("blockers")? })
 }
-async fn collect(c: &Client) -> Result<Snapshot,String> {
-    let rows = timeout(Duration::from_secs(7), c.query(include_str!("../sql/activity.sql"), &[])).await.map_err(|_| "Timeout de coleta")?.map_err(pg_error)?;
+async fn collect(c: &Client, statement: &tokio_postgres::Statement) -> Result<Snapshot,String> {
+    let rows = timeout(Duration::from_secs(7), c.query(statement, &[])).await.map_err(|_| "Timeout de coleta")?.map_err(pg_error)?;
     let truncated = rows.len() > 5000;
     let sessions = rows.into_iter().take(5000).map(session).collect::<Result<Vec<_>,_>>().map_err(pg_error)?;
     Ok(Snapshot {sessions, truncated})
@@ -85,8 +85,12 @@ pub async fn run(p: Profile, secret: Secret, state: Shared, wake: Arc<tokio::syn
                     { let mut s = state.lock().unwrap(); s.identity = Some(id); s.snapshot = None; s.last = None; s.metrics=None; }
                     let mut metrics=crate::metrics::Collector::default();
                     let mut next_metrics=Instant::now();
-                    loop {
-                        match collect(&conn.client).await {
+                    // Reuse the activity statement for this connection. Reprepare only on reconnect.
+                    match timeout(Duration::from_secs(7),conn.client.prepare(include_str!("../sql/activity.sql"))).await {
+                        Err(_)=>"Timeout ao preparar atividade".into(),
+                        Ok(Err(e))=>pg_error(e),
+                        Ok(Ok(statement))=>loop {
+                        match collect(&conn.client,&statement).await {
                             Ok(snap) => { let mut s = state.lock().unwrap(); s.snapshot = Some(Arc::new(snap)); s.last = Some(Instant::now()); s.online = true; s.message = "Conectado".into(); backoff = 2; }
                             Err(e) => break e,
                         }
@@ -98,6 +102,7 @@ pub async fn run(p: Profile, secret: Secret, state: Shared, wake: Arc<tokio::syn
                             ctx.request_repaint();
                         }
                         tokio::select! { _ = sleep(Duration::from_secs(p.interval)) => {}, _ = wake.notified() => {} }
+                    }
                     }
                 }
             }

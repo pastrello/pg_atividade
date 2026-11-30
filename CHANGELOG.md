@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 — candidata
+
+- Ícone próprio azul/verde, banco de dados e pulso de atividade; ICO 16–256 px no executável Windows e RGBA 64 px na janela. Recurso criado em build, sem biblioteca gráfica adicional em runtime.
+- Cache de índices de linhas filtradas/ordenadas por snapshot e parâmetros; normalização do filtro uma vez, filtros baratos primeiro; chaves de ordenação I/O por PID calculadas uma vez por linha.
+- Prepared statement persistente de atividade por conexão, evita preparar novamente em cada amostra. Baseline de métricas sem clone integral do mapa. Timer visual de 1 s em vez de 500 ms, workers ainda solicitam redesenho ao publicar amostras.
+- Testes de cache e preservação de ordenação. Ganhos de CPU/memória e rede ainda não medidos.
+
 ## 0.2.0 — candidata
 
 - Botão Queries > 1s: somente client backend ativo com duração estritamente superior a 1 s; filtro combinado com os demais.

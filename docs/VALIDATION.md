@@ -1,10 +1,10 @@
-# Plano de validação 0.2.0
+# Plano de validação 0.2.1
 
-0.1.0: CI Windows e seis testes SQL passaram; monitoramento Windows PG16 confirmado pelo usuário. 0.1.1: CI concluída e execução confirmada pelo usuário. 0.2.0: validações abaixo a executar.
+0.1.0: CI Windows e seis testes SQL passaram; monitoramento Windows PG16 confirmado pelo usuário. 0.1.1: CI concluída e execução confirmada pelo usuário. 0.2.0: CI e testes do usuário confirmados. 0.2.1: validações abaixo a executar.
 
 ## Automáticos
 
-- `cargo test --locked --target x86_64-pc-windows-msvc`: doze testes unitários de modelo, perfil, filtro, status e grafo de locks.
+- `cargo test --locked --target x86_64-pc-windows-msvc`: quatorze testes unitários de modelo, perfil, filtro, status e grafo de locks.
 - `scripts/test-sql.sh`: SQL de identificação, atividade e teste de lock real; use somente PostgreSQL descartável, com `PGACTIVITY_TEST_DISPOSABLE=1`. CI PostgreSQL 13–18. Verificar manualmente também privilégio parcial e nomes de colunas.
 - `cargo build --release --locked --target x86_64-pc-windows-msvc`: compilação do executável; CI gera artifact, não release estável.
 - Revisão futura: `cargo audit` / `cargo deny` após geração do lockfile; nenhuma auditoria de dependências executada nesta entrega.
@@ -26,4 +26,6 @@
 11. Botão Queries > 1s: execute SELECT pg_sleep(20) em laboratório, confirme inclusão após 1 s na primeira coleta elegível e remoção após fim; idle, walsender e manutenção excluídos. Testar filtros combinados.
 12. Validar TPS/commit/rollback, cache hit no intervalo, temporários, WAL e I/O contra duas amostras SQL. Confirmar N/D nas versões sem a view, — na primeira amostra/reset, comportamento em reconexão, e ausência de taxa negativa. PG18: validar I/O por PID em atividade prolongada e eventual atraso de flush. Medir impacto de coleta em 682+ processos. 
    
-Critério de promoção: compilação e testes aprovados, validação visual e de segurança, resultados de carga registrados, nenhuma regressão crítica. Até lá, 0.1.0 é candidata para laboratório, não produção.
+13. Conferir ícone no Explorer, propriedades do executável, barra de tarefas, Alt+Tab e janela Windows. Conferir tamanhos pequenos e DPI; Windows pode cachear ícone do executável antigo. Testar cache com filtros, ordenação, congelamento, mudanças de perfil e métricas PID; comparar CPU/RAM antes/depois com mesmos intervalos e carga. Confirmar coleta e reconexão.
+
+Critério de promoção: compilação e testes aprovados, validação visual e de segurança, resultados de carga registrados, nenhuma regressão crítica. Até lá, 0.2.1 é candidata para laboratório, não produção.

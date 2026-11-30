@@ -16,14 +16,15 @@ struct Baseline { previous: Option<(Instant,Counters)> }
 impl Baseline {
     fn clear(&mut self){ self.previous=None; }
     fn sample(&mut self, now:Instant, next:Counters, complete:bool)->BTreeMap<String,Rate>{
-        let old=self.previous.replace((now,next.clone()));
+        let old=self.previous.replace((now,next));
         let Some((then,old))=old else{return BTreeMap::new();};
+        let next=&self.previous.as_ref().expect("baseline inserted").1;
         let secs=now.saturating_duration_since(then).as_secs_f64();
         if !(0.25..=120.0).contains(&secs) || (complete && (old.len()!=next.len() || !old.keys().eq(next.keys()))) {
             return BTreeMap::new();
         }
         let mut rates=BTreeMap::new();
-        for (key,new) in &next {
+        for (key,new) in next {
             let Some(prev)=old.get(key) else{continue;};
             if new.reset!=prev.reset || (0..7).any(|i|new.n[i]<prev.n[i]) {continue;}
             let r=std::array::from_fn(|i|(new.n[i]-prev.n[i]) as f64/secs);
