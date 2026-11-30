@@ -1,6 +1,6 @@
-# PGActivity-RS 0.2.0 — candidato a teste
+# PGActivity-RS 0.2.1 — candidato a teste
 
-Monitor desktop Windows x64 para PostgreSQL, escrito em Rust (egui/eframe, Tokio e tokio-postgres). Independente do DBOSS e sem agente ou extensão obrigatória. O código foi elaborado para PostgreSQL 13–18; A versão 0.1.0 passou na CI Windows e SQL PG13–18 e foi testada pelo usuário; a 0.1.1 também passou na CI e rodou no Windows; a 0.2.0 requer nova validação.
+Monitor desktop Windows x64 para PostgreSQL, escrito em Rust (egui/eframe, Tokio e tokio-postgres). Independente do DBOSS e sem agente ou extensão obrigatória. O código foi elaborado para PostgreSQL 13–18; A versão 0.1.0 passou na CI Windows e SQL PG13–18 e foi testada pelo usuário; a 0.1.1 também passou na CI e rodou no Windows; a 0.2.0 passou na CI e nos testes do usuário. A 0.2.1 requer nova validação.
 
 ## Compilar no Windows
 
@@ -12,7 +12,7 @@ Monitor desktop Windows x64 para PostgreSQL, escrito em Rust (egui/eframe, Tokio
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-O script gera Cargo.lock se ausente, executa testes unitários e compila em release. Resultado: `dist\pgactivity.exe` e `dist\pgactivity.exe.sha256`. Não requer instalação de Python, Node.js ou libpq. Dependências Rust precisam ser obtidas na primeira compilação. O runtime MSVC e driver gráfico compatível podem ser necessários conforme o Windows. Não há binário pré-compilado neste pacote.
+O script gera Cargo.lock se ausente, executa testes unitários e compila em release. Resultado: `dist\pgactivity.exe` e `dist\pgactivity.exe.sha256`. Não requer instalação de Python, Node.js ou libpq. Dependências Rust precisam ser obtidas na primeira compilação. O runtime MSVC e driver gráfico compatível podem ser necessários conforme o Windows. O ícone é embutido durante a compilação usando o Windows SDK; não requer arquivo externo. Não há binário pré-compilado no código-fonte.
 
 Para obter pelo GitHub Actions, publique o projeto em um repositório novo, habilite Actions e execute **Windows x64 build**. Baixe o artifact `pgactivity-windows-x64` somente após o job passar. O workflow também testa SQL em PostgreSQL 13–18 com contêineres descartáveis. Após primeira compilação, faça commit de Cargo.lock para builds reproduzíveis. O código não é assinado digitalmente.
 

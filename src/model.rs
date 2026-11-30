@@ -104,9 +104,8 @@ impl Session {
         }
     }
     pub fn key(&self) -> (i32, String) { (self.pid, self.started.clone()) }
-    pub fn matches(&self, filter: &str) -> bool {
-        let f = filter.trim().to_lowercase();
-        f.is_empty() || self.pid.to_string().contains(&f) || [&self.db,&self.user,&self.app,&self.ip,&self.state,&self.wait_type,&self.wait,&self.kind,&self.query].iter().any(|v| v.to_lowercase().contains(&f))
+    pub fn matches_normalized(&self, f: &str) -> bool {
+        f.is_empty() || self.pid.to_string().contains(f) || [&self.db,&self.user,&self.app,&self.ip,&self.state,&self.wait_type,&self.wait,&self.kind,&self.query].iter().any(|v| v.to_lowercase().contains(f))
     }
     pub fn status(&self) -> &'static str {
         if self.wait_type == "Lock" { "LOCK" } else if self.state.starts_with("idle in transaction") { "IDLE IN TX" }
@@ -162,5 +161,5 @@ mod tests {
     #[test] fn profile_rejects_multi_host() { let mut p = Profile::default(); p.host = "a,b".into(); assert!(p.validate().is_err()); }
     #[test] fn lock_has_priority() { let s = Session { state: "active".into(), wait_type: "Lock".into(), ..Default::default() }; assert_eq!(s.status(), "LOCK"); }
     #[test] fn chain_handles_cycle_and_missing() { let rows = vec![Session {pid: 1, blockers: vec![2,0], ..Default::default()},Session{pid:2,blockers:vec![1],..Default::default()}]; assert_eq!(blocker_chain(&rows,1),vec![(0,1),(1,2),(2,1)]); }
-    #[test] fn filter_is_case_insensitive() { let s = Session { query:"SELECT ABC".into(), ..Default::default() }; assert!(s.matches("abc")); assert!(!s.matches("xyz")); }
+    #[test] fn filter_is_case_insensitive() { let s = Session { query:"SELECT ABC".into(), ..Default::default() }; assert!(s.matches_normalized("abc")); assert!(!s.matches_normalized("xyz")); }
 }
