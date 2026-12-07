@@ -3,3 +3,5 @@
 *.log
 profiles.toml
 profiles.toml.tmp
+
+/installer-dist/

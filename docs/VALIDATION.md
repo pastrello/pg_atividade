@@ -1,10 +1,10 @@
-# Plano de validação 0.2.1
+# Plano de validação 0.2.2
 
-0.1.0: CI Windows e seis testes SQL passaram; monitoramento Windows PG16 confirmado pelo usuário. 0.1.1: CI concluída e execução confirmada pelo usuário. 0.2.0: CI e testes do usuário confirmados. 0.2.1: validações abaixo a executar.
+0.1.0: CI Windows e seis testes SQL passaram; monitoramento Windows PG16 confirmado pelo usuário. 0.1.1: CI concluída e execução confirmada pelo usuário. 0.2.0: CI e testes do usuário confirmados. 0.2.1: CI e funcionamento confirmados. 0.2.2: validação a executar.
 
 ## Automáticos
 
-- `cargo test --locked --target x86_64-pc-windows-msvc`: quatorze testes unitários de modelo, perfil, filtro, status e grafo de locks.
+- `cargo test --locked --target x86_64-pc-windows-msvc`: quinze testes unitários de modelo, perfil, filtro, status e grafo de locks.
 - `scripts/test-sql.sh`: SQL de identificação, atividade e teste de lock real; use somente PostgreSQL descartável, com `PGACTIVITY_TEST_DISPOSABLE=1`. CI PostgreSQL 13–18. Verificar manualmente também privilégio parcial e nomes de colunas.
 - `cargo build --release --locked --target x86_64-pc-windows-msvc`: compilação do executável; CI gera artifact, não release estável.
 - Revisão futura: `cargo audit` / `cargo deny` após geração do lockfile; nenhuma auditoria de dependências executada nesta entrega.
@@ -28,4 +28,7 @@
    
 13. Conferir ícone no Explorer, propriedades do executável, barra de tarefas, Alt+Tab e janela Windows. Conferir tamanhos pequenos e DPI; Windows pode cachear ícone do executável antigo. Testar cache com filtros, ordenação, congelamento, mudanças de perfil e métricas PID; comparar CPU/RAM antes/depois com mesmos intervalos e carga. Confirmar coleta e reconexão.
 
-Critério de promoção: compilação e testes aprovados, validação visual e de segurança, resultados de carga registrados, nenhuma regressão crítica. Até lá, 0.2.1 é candidata para laboratório, não produção.
+14. Verificar Consulta em hh:mm:ss (inclusive >99 h), tooltip decimal, ordenação numérica e filtro >1s sem mudança.
+15. CI Windows: compilar Inno Setup, instalar em diretório descartável, conferir hash do executável e atalho, reinstalar, desinstalar, verificar preservação do perfil sentinela. Não valida credenciais reais nem atualização de versão diferente. Em laboratório Windows: instalar como usuário padrão, verificar atalhos e SmartScreen, atualizar a partir de instalação anterior e validar perfis/credenciais existentes, desinstalar e conferir preservação dos dados.
+
+Critério de promoção: compilação e testes aprovados, validação visual e de segurança, resultados de carga registrados, nenhuma regressão crítica. Até lá, 0.2.2 é candidata para laboratório, não produção.
