@@ -101,6 +101,16 @@ fn bytes(x:Option<f64>)->String{
     else if v>=1024.0{format!("{:.1} KiB/s",v/1024.0)}
     else{format!("{v:.0} B/s")}
 }
+/// Elapsed time with total hours, not a clock time. Preserve raw duration for sorting.
+fn query_duration(x: Option<f64>) -> String {
+    match x {
+        Some(v) if v.is_finite() && v < u64::MAX as f64 => {
+            let seconds = v.max(0.0).floor() as u64;
+            format!("{:02}:{:02}:{:02}", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+        }
+        _ => "—".into(),
+    }
+}
 fn age(x: Option<f64>) -> String { match x { Some(v) if v.is_finite() => format!("{:.1}s",v.max(0.0)), _=>"—".into() } }
 impl App {
     fn new(runtime: Runtime, ctx: &egui::Context) -> Self {
@@ -361,8 +371,8 @@ impl App {
         let rows=self.row_cache.visible(snap,metrics,&self.filter,(self.only_active,self.locks_only,self.slow_only),self.sort,self.descending);
         let rate=|s:&Session,i:usize|metrics.and_then(|m|m.pid_rate(s.pid,&s.started)).map(|r|r[i]);
         ui.small(format!("{} linhas visíveis",rows.len()));
-        let mut headings=vec!["PID","Banco","Usuário","Aplicação","IP","Estado","Wait event","Consulta (s)","Transação","Bloqueadores","SQL"];
-        let mut widths=vec![62.,95.,85.,100.,100.,95.,130.,82.,82.,92.,300.];
+        let mut headings=vec!["PID","Banco","Usuário","Aplicação","IP","Estado","Wait event","Consulta (hh:mm:ss)","Transação","Bloqueadores","SQL"];
+        let mut widths=vec![62.,95.,85.,100.,100.,95.,130.,150.,82.,92.,300.];
         if show_pid{headings.extend(["READ/s","WRITE/s"]);widths.extend([105.,105.]);}
         let height=(ui.available_height()-if self.selected_session.is_some(){225.0}else{20.0}).max(130.0);
         let mut picked=None;
@@ -383,7 +393,7 @@ impl App {
                 for text in [&s.db,&s.user,&s.app,&s.ip]{row.col(|ui|{ui.add(egui::Label::new(text.as_str()).truncate());});}
                 row.col(|ui|{ui.add(egui::Label::new(RichText::new(s.status()).color(color(s,self.dark))).truncate());});
                 row.col(|ui|{ui.add(egui::Label::new(format!("{} {}",s.wait_type,s.wait)).truncate());});
-                row.col(|ui|{ui.label(highlighted(age(s.query_age),shade));});row.col(|ui|{ui.label(age(s.xact_age));});
+                row.col(|ui|{ui.label(highlighted(query_duration(s.query_age),shade)).on_hover_text(age(s.query_age));});row.col(|ui|{ui.label(age(s.xact_age));});
                 row.col(|ui|{ui.add(egui::Label::new(s.blockers.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")).truncate());});
                 row.col(|ui|{
                     ui.push_id((s.pid,&s.started,&s.query_started,&s.state),|ui|{
@@ -438,6 +448,20 @@ fn main()->eframe::Result<()> {
 #[cfg(test)]
 mod view_tests {
     use super::*;
+    #[test]
+    fn query_duration_formats_elapsed_time() {
+        for (value, expected) in [
+            (0.0, "00:00:00"), (0.9, "00:00:00"), (1.0, "00:00:01"),
+            (59.999, "00:00:59"), (60.0, "00:01:00"), (3599.9, "00:59:59"),
+            (3600.0, "01:00:00"), (86400.0, "24:00:00"),
+            (360000.0, "100:00:00"), (492059.1, "136:40:59"),
+            (491445.6, "136:30:45"), (131923.6, "36:38:43"),
+            (-1.0, "00:00:00"),
+        ] { assert_eq!(query_duration(Some(value)), expected); }
+        assert_eq!(query_duration(None), "—");
+        assert_eq!(query_duration(Some(f64::NAN)), "—");
+        assert_eq!(query_duration(Some(f64::INFINITY)), "—");
+    }
     fn snapshot()->Arc<Snapshot>{
         Arc::new(Snapshot{sessions:vec![
             Session{pid:2,state:"idle".into(),kind:"client backend".into(),query:"SELECT x".into(),..Default::default()},

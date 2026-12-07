@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 — candidata
+
+- Coluna Consulta em hh:mm:ss, horas acumuladas acima de 24 h, segundos inteiros truncados e precisão anterior no tooltip. Cabeçalho e largura ajustados; ordenação, filtro >1s e cores mantêm duração numérica original.
+- Instalador Windows x64 Inno Setup, por usuário sem elevação, atalhos, desinstalador, mesmo AppId para reinstalação/upgrade, perfis e Credential Manager preservados. Edição portátil mantida. CI gera instalador versionado e SHA-256 e testa instalação, reinstalação e desinstalação.
+- Teste de formatação e documentação. Sem assinatura digital.
+
 ## 0.2.1 — candidata
 
 - Ícone próprio azul/verde, banco de dados e pulso de atividade; ICO 16–256 px no executável Windows e RGBA 64 px na janela. Recurso criado em build, sem biblioteca gráfica adicional em runtime.

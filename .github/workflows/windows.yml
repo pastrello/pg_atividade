@@ -26,6 +26,17 @@ jobs:
           name: pgactivity-windows-x64
           path: dist/
           if-no-files-found: error
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1
+      - name: Smoke test installer on disposable runner
+        shell: pwsh
+        run: ./scripts/test-installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pgactivity-windows-x64-installer
+          path: installer-dist/
+          if-no-files-found: error
   sql-compatibility:
     runs-on: ubuntu-latest
     timeout-minutes: 10
